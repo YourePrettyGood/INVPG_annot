@@ -23,9 +23,13 @@ import re
 from re import split as rexpsplit
 from pathlib import Path
 from typing import Any
+from collections.abc import Iterator
 from subprocess import run
 from os import path
 from shutil import rmtree
+import mappy
+import gc
+import sys
 
 
 def parse_path(
@@ -90,14 +94,17 @@ def is_INV_fromPath(
 
 
 def is_INV_fromAln(
-    aln_paf: str
+    alns: Iterator[mappy.Alignment],
+    qlen: int
 ) -> tuple[bool, float, int, float, int]:
     """Checks whether the nodes sequences are reverse complement
 
     Parameters
     ----------
-    aln_paf : str
-        Path to an alignment file
+    alns : generator of mappy.Alignment
+        generator of mappy.Alignment objects of the alignments between the two bubbles
+    qlen : int
+        length of the query bubble path, since mappy.Alignment does not contain this though PAF does
 
     Returns
     -------
@@ -109,19 +116,22 @@ def is_INV_fromAln(
     cum_rev_len: int = 0
     n_for_aln: int = 0
     n_rev_aln: int = 0
-    len_0: int = -1
+    len_0: int = qlen
 
-    with open(aln_paf, 'r', encoding='utf-8') as file:
-        for line in file:
-            len_0, a_start, a_end, strand = line.split("\t")[1:5]
+    for aln in alns:
+        a_start = aln.q_st
+        a_end = aln.q_en
+        strand = aln.strand
+        #len_0, a_start, a_end, strand = line.split("\t")[1:5]
 
-            if strand == "-" and int(a_end) - int(a_start) >= 50:
-                cum_rev_len += int(a_end) - int(a_start)
-                n_rev_aln += 1
+        #Note: mappy returns strand as +1 or -1 int, not "-" or "+" char:
+        if strand < 0 and int(a_end) - int(a_start) >= 50:
+            cum_rev_len += int(a_end) - int(a_start)
+            n_rev_aln += 1
 
-            elif strand == "+" and int(a_end) - int(a_start) >= 50:
-                cum_for_len += int(a_end) - int(a_start)
-                n_for_aln += 1
+        elif strand > 0 and int(a_end) - int(a_start) >= 50:
+            cum_for_len += int(a_end) - int(a_start)
+            n_for_aln += 1
 
     is_compRev = cum_rev_len/int(len_0) > cum_for_len/int(len_0)
 
@@ -411,10 +421,10 @@ def invannot(
                 n_a1: int = len(aWalks) - 1
                 are_INV: list = [None] * n_a1
 
-                # For potential alignment
-                a0Fasta: str = f"{temp_folder}{chrom}.{pos}.a0.fa"
-                write_fasta(a0Fasta, "a0", a0Seq)
-
+                # Sadly, mappy doesn't implement __enter__ and __exit__, so
+                # cannot use the "with" context manager, and instead need
+                # to do manual instantiation and cleanup for now:
+                aln_generator: mappy.Aligner = mappy.Aligner(seq=a0Seq, n_threads=threads)
                 # ---------------------------------------------------
                 # Check if alleles present INV pattern
                 # ---------------------------------------------------
@@ -461,18 +471,12 @@ def invannot(
                         # a1Seq = a1Seqs[i-1]
                         a1Seq = get_allele_seq(a1Walk, d_nodes)
 
-                        a1Fasta = f"{temp_folder}{chrom}.{pos}.a{str(i+1)}.fa"
-                        write_fasta(a1Fasta, "a1", a1Seq)
-
-                        # Run minimap2
-                        alnPAF: str = f"{temp_folder}{chrom}.{pos}.a{str(i+1)}.paf"
-                        run(
-                            f"minimap2 --cs -t --secondary=no -t {threads} {a0Fasta} {a1Fasta} 1> {alnPAF} 2> /dev/null ",
-                            shell=True,
-                        )
+                        # Run minimap2/mappy
+                        gen_cs_no_secondary_flags = 0x4040
+                        alignments = aln_generator.map(seq=a1Seq, cs=True, extra_flags=gen_cs_no_secondary_flags)
 
                         is_inv_fromAln, frac_rev, n_rev_aln, frac_for, n_for_aln = is_INV_fromAln(
-                            alnPAF)
+                            alignments, len(a1Seq))
                         aln_coverage: float = .0
 
                         if is_inv_fromAln:
@@ -508,6 +512,12 @@ def invannot(
                     )
 
                     inversion_count += 1
+                # Sadly, mappy doesn't implement __enter__ and __exit__, so
+                # cannot use the "with" context manager, and instead need
+                # to do manual instantiation and cleanup for now:
+                # For now, just del and then invoke gc.collect().
+                del aln_generator
+                gc.collect()
 
             print("Inversion annotated bubbles: " + str(inversion_count))
             with open(output_stats, "a") as stats:

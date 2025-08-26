@@ -1,0 +1,5 @@
+name: invpg
+dependencies:
+ - python>=3.10
+ - bioconda::mappy>=2.27
+ - pip

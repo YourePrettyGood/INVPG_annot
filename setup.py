@@ -12,7 +12,7 @@ if CURRENT_PYTHON < REQUIRED_PYTHON:
 
 setup(
     name="invpg",
-    version='0.0.1',
+    version='0.0.2',
     description='A tool to annotate inversions from pangenome graph bubbles.',
     url='https://github.com/SandraLouise/INVPG_annot',
     author='Sandra Romain',

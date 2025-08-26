@@ -3,10 +3,12 @@ A tool to annotate inversions from pangenome graph bubbles.
 
 ## Installation
 
-> [!WARNING]\
+> [!IMPORTANT]\
 > **Prerequisites:**
-> - minimap2
+> - mappy $\geq$ 2.27
 > - python $\geq$ 3.10
+
+The following commands will install mappy alongside invpg:
 
 ```bash
 git clone https://github.com/SandraLouise/INVPG_annot.git
@@ -15,10 +17,21 @@ pip install -r requirements.txt --upgrade
 python -m pip install . --quiet
 ```
 
+Alternatively, if you would like to isolate from your base Python environment,
+install invpg into a new conda environment:
+
+```bash
+git clone https://github.com/SandraLouise/INVPG_annot.git
+pushd INVPG_annot
+conda env create -f environment.yml
+conda activate invpg
+python -m pip install .
+```
+
 ## Usage
 
-> [!WARNING]\
-> **Prerequisites:**
+> [!IMPORTANT]\
+> **Inputs:**
 > - `GFA` - A pangenome graph in GFA format.
 > - `VCF` - The bubbles extracted from the `.gfa` in VCF format. Note that INVPG-annot has only been tested on and developed based on the formats of VCFs produced by `vg deconstruct` or the [`minigraph-call` pipeline](https://github.com/lh3/minigraph?tab=readme-ov-file#sv-calling-showcase-human-mhc).
 
@@ -119,8 +132,8 @@ Output:
 
 ### 2. Annotating the selected bubbles
 
-> [!WARNING]\
-> **Requires minimap2.**
+> [!IMPORTANT]\
+> **Requires mappy.**
 
 Annotates the bubbles as "INV:path" or "INV:aln".
 
