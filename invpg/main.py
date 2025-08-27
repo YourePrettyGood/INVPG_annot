@@ -160,6 +160,13 @@ parser_filtervcf.add_argument(
     help=HELP_PARAM_PERCENTAGE,
     default=DEFAULT_PERCENTAGE,
 )
+parser_filtervcf.add_argument(
+    "-t",
+    "--threads",
+    type=int,
+    help=HELP_PARAM_THREADS,
+    default=DEFAULT_THREADS,
+)
 
 #######################################
 args = parser.parse_args()
@@ -197,6 +204,7 @@ def main() -> None:
                 div_pct=args.div_percentage,
                 output_prefix=args.output_prefix,
                 timestamp=timestamp,
+                threads=args.threads,
             )
         case _:
             # First we filter the VCF file
@@ -206,6 +214,7 @@ def main() -> None:
                 div_pct=args.div_percentage,
                 output_prefix=args.output_prefix,
                 timestamp=timestamp,
+                threads=args.threads,
             )
             print(f"Results output in {temp_output_vcf}")
             # Then we rescue nodes in inversions that weren't described in the VCF

@@ -2,4 +2,5 @@ name: invpg
 dependencies:
  - python>=3.10
  - bioconda::mappy>=2.27
+ - bioconda::pysam>=0.19.1
  - pip

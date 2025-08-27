@@ -22,134 +22,33 @@
 from typing import Any
 from os import path
 from pathlib import Path
+import pysam
 
 
-def allele_length_mg(info: str):
-    """Extracts reference and alternative allele lengths from VCF produced by gfatools-minigraph pipeline.
-
-    Parameters
-    ----------
-    info : str
-        INFO field of VCF line
-
-    Returns
-    -------
-    int
-        Reference allele length
-    list[int]
-        List of alternative allele(s) length
-    """
-
-    alen: str = info.split("ALEN=")[1]
-
-    if ";" in alen:
-        alen: str = alen.split(";")[0]
-
-    if "," in alen:
-        list_alen: list[str] = alen.split(",")
-
-        ref_len: int = int(list_alen[0])
-        alt_len: list[int] = list(map(int, list_alen[1:]))
-    else:
-        ref_len: int = int(alen)
-        alt_len: list[int] = [0]
-
-    return ref_len, alt_len
-
-
-def allele_length_vg(
-    ref: str,
-    alt: str
+def allele_lengths(
+    alleles: list[str],
+    info: pysam.VariantRecordInfo
 ):
-    """Extracts reference and alternative allele lengths from VCF produced by vg deconstruct.
+    """Extracts reference and alternative allele lengths from VCF record.
 
     Parameters
     ----------
-    ref : str
-        REF field of VCF line
-    alt : str
-        ALT field of VCF line
+    alleles: list[str]
+        list of alleles from VCF record
+    info : pysam.VariantRecordInfo
+        INFO field of VCF record
 
     Returns
     -------
-    int
-        Reference allele length
     list[int]
-        List of alternative allele(s) length
+        List of reference allele length (element 0) and alternative allele length(s) (elements after 0)
     """
 
-    ref_len: int = len(ref)
-
-    if "," in alt:
-        list_alt: list[str] = alt.split(",")
-    else:
-        list_alt: list[str] = [alt]
-
-    alt_len: list[int] = [len(a) for a in list_alt]
-
-    return ref_len, alt_len
-
-
-def allele_length(
-    ref: str,
-    alt: str,
-    info: str
-):
-    """Extracts reference and alternative allele lengths from VCF line.
-
-    Parameters
-    ----------
-    ref : str
-        REF field of VCF line
-    alt : str
-        ALT field of VCF line
-    info : str
-        INFO field of VCF line
-
-    Returns
-    -------
-    list[int, [int]]
-        List of reference allele length [0] and of alternative allele(s) length list [1]
-    """
-
-    if "ALEN=" in info:
-        return allele_length_mg(info)
+    if "ALEN" in info:
+        return [int(alen) for alen in info["ALEN"]]
 
     else:
-        return allele_length_vg(ref, alt)
-
-
-def parse_vcf_line(line: str) -> dict[str, Any]:
-    """Parse a line from a VCF file
-
-    Parameters
-    ----------
-    line : str
-        the raw line from the input VCF
-
-    Returns
-    -------
-    dict[str, Any]
-        formatted information
-    """
-
-    tab_parsed: list[str] = line.rstrip().split("\t")
-    ref: str = tab_parsed[3]
-    alt: str = tab_parsed[4]
-    info: str = tab_parsed[7]
-
-    ref_len, alt_len = allele_length(ref, alt, info)
-
-    return {
-        "ref_id": tab_parsed[0],
-        "ref_start": int(tab_parsed[1]),
-        "ref_end": int(tab_parsed[1]) + len(ref) - 1,
-        "ref_seq": ref,
-        "alt_seq": alt,
-        "ref_len": ref_len,
-        "alt_len": alt_len,
-        "lvl": int(tab_parsed[7].split(";LV=")[1].split(";")[0]) if ";LV=" in tab_parsed[7] else "NA"
-    }
+        return [len(allele) for allele in alleles]
 
 
 def is_balanced(
@@ -182,6 +81,7 @@ def variant_filter(
     div_pct: int,
     output_prefix: str,
     timestamp: str,
+    threads: int,
 ) -> str:
     """Selects bubbles corresponding to putative balanced SVs.
 
@@ -191,6 +91,12 @@ def variant_filter(
         input VCF path to file
     div_pct : int
         Originally intended as the estimated percentage of genome divergence. This parameter controls the leniency of the algorithm towards allele size difference (in nt) in the first step of variant/bubble filtering.
+    output_prefix: str
+        Prefix for the intermediate/output files produced by this step
+    timestamp: str
+        Timestamp to use for the intermediate file directory
+    threads: int
+        Number of threads to use for VCF compression/decompression
 
     Returns
     -------
@@ -217,48 +123,82 @@ def variant_filter(
 
     output_stats = output_prefix.replace(".bed", "") + ".stats"
 
-    with open(outVCF := f"{temp_folder}balanced_svs.vcf", 'w', encoding='utf-8') as out_vcf_balanced:
-        with open(in_vcf, 'r', encoding='utf-8') as file:
-            for line in file:
+    in_vcf = pysam.VariantFile(in_vcf, 'r', threads=threads)
 
-                if line.startswith("#"):
-                    out_vcf_balanced.write(line)
-                    continue
+    out_vcf_header = in_vcf.header.copy()
+    BL_header_kv_pairs = [("ID", "BL"), ("Number", "."), ("Type", "Integer"), ("Description", "0-based allele indices for candidate balanced alleles relative to REF")]
+    out_vcf_header.add_meta(key="INFO", items=BL_header_kv_pairs)
 
-                count_input_entries += 1
-                parsed_line: dict[str, Any] = parse_vcf_line(line)
+    outVCF = f"{temp_folder}balanced_svs.vcf"
+    out_vcf_balanced = pysam.VariantFile(outVCF, 'w', header=out_vcf_header, threads=threads)
 
-                if parsed_line["ref_len"] < min_len and all([alt < min_len for alt in parsed_line["alt_len"]]):
-                    continue
+    for vcf_record in in_vcf.fetch():
+        count_input_entries += 1
+        allele_lens = allele_lengths(list(vcf_record.alleles), vcf_record.info)
+        if all([allele_len < min_len for allele_len in allele_lens]):
+            continue
 
-                i_bal: list[str] = list()
+        i_bal: list[int] = list()
 
-                for i_alt in range(len(parsed_line["alt_len"])):
+        for i_alt in range(len(allele_lens)-1):
+            if is_balanced(ref_len=allele_lens[0], alt_len=allele_lens[i_alt+1], div=div):
+                i_bal.append(i_alt + 1)
 
-                    alt_len: int = parsed_line["alt_len"][i_alt]
+        # ---------------------------------------------------
+        # Output balanced SV
+        # ---------------------------------------------------
+        if len(i_bal) > 0:
+            out_vcf_record = vcf_record.copy()
+            out_vcf_record.translate(out_vcf_header)
+            out_vcf_record.info["BL"] = i_bal
 
-                    if is_balanced(
-                        ref_len=parsed_line["ref_len"],
-                        alt_len=alt_len,
-                        div=div,
-                    ):
-                        i_bal.append(str(i_alt + 1))
+            out_vcf_balanced.write(out_vcf_record)
 
-                # ---------------------------------------------------
-                # Output balanced SV
-                # ---------------------------------------------------
-                if len(i_bal) > 0:
+            count_BL_entries += 1
+#    with open(outVCF := f"{temp_folder}balanced_svs.vcf", 'w', encoding='utf-8') as out_vcf_balanced:
+#        with open(in_vcf, 'r', encoding='utf-8') as file:
+#            for line in file:
 
-                    vcf_array: list[str] = line.rstrip().split("\t")
+#                if line.startswith("#"):
+#                    out_vcf_balanced.write(line)
+#                    continue
 
-                    bal_INFO: str = f"BL={','.join(i_bal)}"
-                    new_INFO: str = ";".join([vcf_array[7], bal_INFO])
+#                count_input_entries += 1
+#                parsed_line: dict[str, Any] = parse_vcf_line(line)
 
-                    vcf_array[f_INFO] = new_INFO
-                    out_vcf_balanced.write("\t".join(vcf_array)+"\n")
+#                if parsed_line["ref_len"] < min_len and all([alt < min_len for alt in parsed_line["alt_len"]]):
+#                    continue
 
-                    count_BL_entries += 1
+#                i_bal: list[str] = list()
 
+#                for i_alt in range(len(parsed_line["alt_len"])):
+
+#                    alt_len: int = parsed_line["alt_len"][i_alt]
+
+#                    if is_balanced(
+#                        ref_len=parsed_line["ref_len"],
+#                        alt_len=alt_len,
+#                        div=div,
+#                    ):
+#                        i_bal.append(str(i_alt + 1))
+
+#                # ---------------------------------------------------
+#                # Output balanced SV
+#                # ---------------------------------------------------
+#                if len(i_bal) > 0:
+
+#                    vcf_array: list[str] = line.rstrip().split("\t")
+
+#                    bal_INFO: str = f"BL={','.join(i_bal)}"
+#                    new_INFO: str = ";".join([vcf_array[7], bal_INFO])
+
+#                    vcf_array[f_INFO] = new_INFO
+#                    out_vcf_balanced.write("\t".join(vcf_array)+"\n")
+
+#                    count_BL_entries += 1
+
+    in_vcf.close()
+    out_vcf_balanced.close()
     print(f"Bubbles after filtering: {str(count_BL_entries)}")
     with open(output_stats, "w") as stats:
         stats.write("\t".join(["Total_bubbles", str(count_input_entries)]) + "\n")

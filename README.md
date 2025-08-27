@@ -7,6 +7,7 @@ A tool to annotate inversions from pangenome graph bubbles.
 > **Prerequisites:**
 > - mappy $\geq$ 2.27
 > - python $\geq$ 3.10
+> - pysam $\geq$ 0.19.1
 
 The following commands will install mappy alongside invpg:
 

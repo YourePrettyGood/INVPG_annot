@@ -399,6 +399,7 @@ def invannot(
     aln_rescued_count: int = 0
 
     with open(output_bed_file, 'w', encoding='utf-8') as output_bed_file:
+        #Not using pysam for VCF parsing here for now.
         with open(vcf_file, 'r', encoding='utf-8') as input_vcf_file:
             for line in input_vcf_file:
 
@@ -424,6 +425,10 @@ def invannot(
                 # Sadly, mappy doesn't implement __enter__ and __exit__, so
                 # cannot use the "with" context manager, and instead need
                 # to do manual instantiation and cleanup for now:
+                # Also, we aren't setting preset, bw, or bw_long here
+                # since the existing code did not invoke -x or -r.
+                # This is in contrast to the preprint, which states that
+                # minimap2 is invoked with -cx asm20 --cs -r 2k
                 aln_generator: mappy.Aligner = mappy.Aligner(seq=a0Seq, n_threads=threads)
                 # ---------------------------------------------------
                 # Check if alleles present INV pattern
@@ -472,7 +477,11 @@ def invannot(
                         a1Seq = get_allele_seq(a1Walk, d_nodes)
 
                         # Run minimap2/mappy
-                        gen_cs_no_secondary_flags = 0x4040
+                        # To match existing code, set flags:
+                        # --secondary=no == MM_F_NO_PRINT_2ND == 0x4000
+                        # --cs == MM_F_OUT_CS == 0x0040
+                        # -c == MM_F_OUT_CG | MM_F_CIGAR == 0x0020 | 0x0004
+                        gen_cs_no_secondary_flags = 0x4000 + 0x0040 + 0x0020 + 0x0004
                         alignments = aln_generator.map(seq=a1Seq, cs=True, extra_flags=gen_cs_no_secondary_flags)
 
                         is_inv_fromAln, frac_rev, n_rev_aln, frac_for, n_for_aln = is_INV_fromAln(
